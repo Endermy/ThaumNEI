@@ -12,22 +12,28 @@ import net.minecraft.util.EnumChatFormatting;
 import org.lwjgl.opengl.GL11;
 
 import com.mumu.thaumnei.Config;
+import com.mumu.thaumnei.ThaumNEI;
 import com.mumu.thaumnei.research.ResearchGuiOpener;
 import com.mumu.thaumnei.research.ResearchIndex;
 import com.mumu.thaumnei.research.ResearchLink;
 
 import codechicken.lib.vec.Rectangle4i;
-import codechicken.nei.ItemPanel;
-import codechicken.nei.ItemsGrid;
 import codechicken.nei.ItemPanels;
+import codechicken.nei.ItemsGrid;
+import codechicken.nei.LayoutManager;
+import codechicken.nei.PanelWidget;
 import codechicken.nei.guihook.GuiContainerManager;
 import thaumcraft.common.config.ConfigItems;
 
 /**
- * NEI 物品面板左侧那本「魔导手册」小按钮：画出来 + 记住是哪个物品 + 处理点击。
+ * NEI 面板旁边那本「魔导手册」小按钮：画出来 + 记住是哪个物品 + 处理点击。
  *
  * <p>
- * 按钮永远画在格子**外面**（左边 20px），所以点它不会影响正常取物品。
+ * 悬停目标按顺序查：物品面板 → 书签面板 → NEI 其它控件。书签面板同样是个
+ * {@link PanelWidget}，玩家搜完东西顺手点书签是很常见的路径，只认物品面板会漏。
+ *
+ * <p>
+ * 按钮永远画在格子**外面**，所以点它不会影响正常取物品。
  */
 public final class ItemPanelButton {
 
@@ -43,8 +49,20 @@ public final class ItemPanelButton {
     private static long lastSeen;
     private static boolean active;
     private static boolean visible;
+    private static boolean loggedFirstHit;
 
     private ItemPanelButton() {}
+
+    private static final class Probe {
+
+        final ItemStack stack;
+        final Rectangle4i rect;
+
+        Probe(ItemStack stack, Rectangle4i rect) {
+            this.stack = stack;
+            this.rect = rect;
+        }
+    }
 
     private static boolean inside(int mouseX, int mouseY) {
         return mouseX >= buttonX && mouseX < buttonX + SIZE && mouseY >= buttonY && mouseY < buttonY + SIZE;
@@ -56,31 +74,47 @@ public final class ItemPanelButton {
     }
 
     /**
-     * 只用 NEI 2.3 ~ 2.8 都有的三个方法取"鼠标下的格子"：
-     * {@code ItemPanel.getStackMouseOver} / {@code ItemsGrid.getSlotMouseOver} / {@code ItemsGrid.getSlotRect}。
+     * 只用 NEI 2.3 ~ 2.8 都有的三个方法取「鼠标下的格子」：
+     * {@code PanelWidget.getStackMouseOver} / {@code ItemsGrid.getSlotMouseOver} / {@code ItemsGrid.getSlotRect}。
      */
-    private static ItemStack slotUnderMouse(int mouseX, int mouseY) {
+    @SuppressWarnings("rawtypes")
+    private static Probe probePanel(PanelWidget panel, int mouseX, int mouseY) {
+        if (panel == null) return null;
         try {
-            ItemPanel panel = ItemPanels.itemPanel;
-            if (panel == null) return null;
-            return panel.getStackMouseOver(mouseX, mouseY);
+            ItemStack stack = panel.getStackMouseOver(mouseX, mouseY);
+            if (stack == null) return null;
+
+            ItemsGrid grid = panel.getGrid();
+            if (grid == null) return null;
+
+            ItemsGrid.ItemsGridSlot slot = grid.getSlotMouseOver(mouseX, mouseY);
+            if (slot == null) return null;
+
+            Rectangle4i rect = grid.getSlotRect(slot.slotIndex);
+            if (rect == null) return null;
+
+            return new Probe(stack, rect);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    private static Rectangle4i slotRect(int mouseX, int mouseY) {
+    private static Probe probeHover(GuiContainer gui, int mouseX, int mouseY) {
+        Probe probe = probePanel(ItemPanels.itemPanel, mouseX, mouseY);
+        if (probe != null) return probe;
+
+        probe = probePanel(ItemPanels.bookmarkPanel, mouseX, mouseY);
+        if (probe != null) return probe;
+
+        // 其它 NEI 控件：拿得到物品，拿不到格子位置，就贴在光标左上角
         try {
-            ItemPanel panel = ItemPanels.itemPanel;
-            if (panel == null) return null;
-            ItemsGrid.ItemsGridSlot slot = panel.getGrid()
-                .getSlotMouseOver(mouseX, mouseY);
-            if (slot == null) return null;
-            return panel.getGrid()
-                .getSlotRect(slot.slotIndex);
-        } catch (Throwable t) {
-            return null;
+            ItemStack stack = LayoutManager.instance()
+                .getStackUnderMouse(gui, mouseX, mouseY);
+            if (stack != null) return new Probe(stack, new Rectangle4i(mouseX - 22, mouseY - 4, 18, 18));
+        } catch (Throwable ignored) {
+            // 老版本没有这个入口
         }
+        return null;
     }
 
     /** 每帧更新按钮位置/可见性 */
@@ -91,9 +125,9 @@ public final class ItemPanelButton {
             return;
         }
 
-        ItemStack hoveredStack = slotUnderMouse(mouseX, mouseY);
-        if (hoveredStack != null) {
-            ResearchLink found = ResearchIndex.pick(hoveredStack);
+        Probe probe = probeHover(gui, mouseX, mouseY);
+        if (probe != null) {
+            ResearchLink found = ResearchIndex.pick(probe.stack);
             if (found == null && !Config.showUnmappedButton) {
                 active = false;
                 target = null;
@@ -101,19 +135,28 @@ public final class ItemPanelButton {
                 return;
             }
 
-            Rectangle4i rect = slotRect(mouseX, mouseY);
-            if (rect == null) return;
-
+            Rectangle4i rect = probe.rect;
             int bx = rect.x - 20;
             if (bx < 2) bx = rect.x + 18;
             buttonX = clamp(bx, 2, gui.width - SIZE - 2);
             buttonY = clamp(rect.y, 2, gui.height - SIZE - 2);
 
-            target = hoveredStack;
+            target = probe.stack;
             link = found;
             lastSeen = System.currentTimeMillis();
             active = true;
             visible = true;
+
+            if (!loggedFirstHit) {
+                loggedFirstHit = true;
+                String name;
+                try {
+                    name = probe.stack.getDisplayName();
+                } catch (Throwable t) {
+                    name = probe.stack.getUnlocalizedName();
+                }
+                ThaumNEI.LOG.info("[ThaumNEI] 首次命中悬停物品：{}（研究：{}）", name, found == null ? "无" : found.key());
+            }
             return;
         }
 
@@ -210,8 +253,12 @@ public final class ItemPanelButton {
         } catch (Throwable t) {
             name = stack.getUnlocalizedName();
         }
-        chat(EnumChatFormatting.GRAY + "[ThaumNEI] " + EnumChatFormatting.WHITE + name
-            + EnumChatFormatting.GRAY + " 没有对应的神秘研究");
+        chat(
+            EnumChatFormatting.GRAY + "[ThaumNEI] "
+                + EnumChatFormatting.WHITE
+                + name
+                + EnumChatFormatting.GRAY
+                + " 没有对应的神秘研究");
         return true;
     }
 
