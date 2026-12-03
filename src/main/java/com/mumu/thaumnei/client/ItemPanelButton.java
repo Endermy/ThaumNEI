@@ -68,25 +68,30 @@ public final class ItemPanelButton {
         ItemPanel.ItemPanelSlot slot = slotUnderMouse(mouseX, mouseY);
         if (slot != null && slot.item != null) {
             ResearchLink link = ResearchIndex.pick(slot.item);
-            if (link != null) {
-                Rectangle4i rect;
-                try {
-                    rect = ItemPanels.itemPanel.getGrid()
-                        .getSlotRect(slot.slotIndex);
-                } catch (Throwable t) {
-                    return;
-                }
-                int bx = rect.x - 20;
-                if (bx < 2) bx = rect.x + 18;
-                buttonX = clamp(bx, 2, gui.width - SIZE - 2);
-                buttonY = clamp(rect.y, 2, gui.height - SIZE - 2);
-
-                target = slot.item;
-                lastSeen = System.currentTimeMillis();
-                active = true;
-                visible = true;
+            if (link == null) {
+                // 悬停在跟神秘学无关的物品上：立刻收掉，别让上一件物品的书残留
+                active = false;
+                target = null;
                 return;
             }
+
+            Rectangle4i rect;
+            try {
+                rect = ItemPanels.itemPanel.getGrid()
+                    .getSlotRect(slot.slotIndex);
+            } catch (Throwable t) {
+                return;
+            }
+            int bx = rect.x - 20;
+            if (bx < 2) bx = rect.x + 18;
+            buttonX = clamp(bx, 2, gui.width - SIZE - 2);
+            buttonY = clamp(rect.y, 2, gui.height - SIZE - 2);
+
+            target = slot.item;
+            lastSeen = System.currentTimeMillis();
+            active = true;
+            visible = true;
+            return;
         }
 
         // 光标已经离开物品（挪到按钮上），按钮再保留一会儿
