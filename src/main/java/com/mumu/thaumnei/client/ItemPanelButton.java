@@ -18,6 +18,7 @@ import com.mumu.thaumnei.research.ResearchLink;
 
 import codechicken.lib.vec.Rectangle4i;
 import codechicken.nei.ItemPanel;
+import codechicken.nei.ItemsGrid;
 import codechicken.nei.ItemPanels;
 import codechicken.nei.guihook.GuiContainerManager;
 import thaumcraft.common.config.ConfigItems;
@@ -54,11 +55,29 @@ public final class ItemPanelButton {
         return v < min ? min : (v > max ? max : v);
     }
 
-    private static ItemPanel.ItemPanelSlot slotUnderMouse(int mouseX, int mouseY) {
+    /**
+     * 只用 NEI 2.3 ~ 2.8 都有的三个方法取"鼠标下的格子"：
+     * {@code ItemPanel.getStackMouseOver} / {@code ItemsGrid.getSlotMouseOver} / {@code ItemsGrid.getSlotRect}。
+     */
+    private static ItemStack slotUnderMouse(int mouseX, int mouseY) {
         try {
             ItemPanel panel = ItemPanels.itemPanel;
             if (panel == null) return null;
-            return panel.getSlotMouseOver(mouseX, mouseY);
+            return panel.getStackMouseOver(mouseX, mouseY);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Rectangle4i slotRect(int mouseX, int mouseY) {
+        try {
+            ItemPanel panel = ItemPanels.itemPanel;
+            if (panel == null) return null;
+            ItemsGrid.ItemsGridSlot slot = panel.getGrid()
+                .getSlotMouseOver(mouseX, mouseY);
+            if (slot == null) return null;
+            return panel.getGrid()
+                .getSlotRect(slot.slotIndex);
         } catch (Throwable t) {
             return null;
         }
@@ -72,9 +91,9 @@ public final class ItemPanelButton {
             return;
         }
 
-        ItemPanel.ItemPanelSlot slot = slotUnderMouse(mouseX, mouseY);
-        if (slot != null && slot.item != null) {
-            ResearchLink found = ResearchIndex.pick(slot.item);
+        ItemStack hoveredStack = slotUnderMouse(mouseX, mouseY);
+        if (hoveredStack != null) {
+            ResearchLink found = ResearchIndex.pick(hoveredStack);
             if (found == null && !Config.showUnmappedButton) {
                 active = false;
                 target = null;
@@ -82,19 +101,15 @@ public final class ItemPanelButton {
                 return;
             }
 
-            Rectangle4i rect;
-            try {
-                rect = ItemPanels.itemPanel.getGrid()
-                    .getSlotRect(slot.slotIndex);
-            } catch (Throwable t) {
-                return;
-            }
+            Rectangle4i rect = slotRect(mouseX, mouseY);
+            if (rect == null) return;
+
             int bx = rect.x - 20;
             if (bx < 2) bx = rect.x + 18;
             buttonX = clamp(bx, 2, gui.width - SIZE - 2);
             buttonY = clamp(rect.y, 2, gui.height - SIZE - 2);
 
-            target = slot.item;
+            target = hoveredStack;
             link = found;
             lastSeen = System.currentTimeMillis();
             active = true;
