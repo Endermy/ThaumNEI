@@ -1,0 +1,13 @@
+// 依赖配置
+dependencies {
+    // Thaumcraft 4.2.3.5（GTNH 版）
+    compileOnly('thaumcraft:Thaumcraft:1.7.10-4.2.3.5:dev')
+
+    // NEI（GTNH 版）。用到的是 codechicken.nei.guihook / codechicken.nei.api
+    compileOnly('com.github.GTNewHorizons:NotEnoughItems:2.8.153-GTNH:dev')
+
+    // 开发环境里跑 runClient 时需要的
+    runtimeOnlyNonPublishable('thaumcraft:Thaumcraft:1.7.10-4.2.3.5:dev')
+    runtimeOnlyNonPublishable('com.github.GTNewHorizons:NotEnoughItems:2.8.153-GTNH:dev')
+    runtimeOnlyNonPublishable('com.github.GTNewHorizons:CodeChickenCore:1.4.22:dev')
+}

@@ -1,0 +1,21 @@
+{
+	"modListVersion": 2,
+	"modList": [{
+		"modid": "${modId}",
+		"name": "${modName}",
+		"description": "在 NEI 物品面板添加一本书，点击直接跳到 Thaumcraft 4 魔导手册里对应的研究页面。",
+		"version": "${modVersion}",
+		"mcversion": "${minecraftVersion}",
+		"url": "",
+		"updateUrl": "",
+		"authorList": ["mumu"],
+		"credits": "Thaumcraft by Azanor, NEI by chicken_bones / GTNH",
+		"logoFile": "",
+		"screenshots": [],
+		"parent": "",
+		"requiredMods": ["Thaumcraft"],
+		"dependencies": ["NotEnoughItems"],
+		"dependants": [],
+		"useDependencyInformation": false
+	}]
+}
