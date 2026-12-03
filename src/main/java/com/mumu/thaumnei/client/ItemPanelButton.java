@@ -20,52 +20,38 @@ import com.mumu.thaumnei.research.ResearchGuiOpener;
 import com.mumu.thaumnei.research.ResearchIndex;
 import com.mumu.thaumnei.research.ResearchLink;
 
-import codechicken.lib.vec.Rectangle4i;
+import codechicken.nei.Button;
 import codechicken.nei.ItemPanels;
-import codechicken.nei.ItemsGrid;
+import codechicken.nei.ItemQuantityField;
 import codechicken.nei.LayoutManager;
-import codechicken.nei.PanelWidget;
 import codechicken.nei.guihook.GuiContainerManager;
 import thaumcraft.common.config.ConfigItems;
 
 /**
- * NEI 面板旁边那本「魔导手册」小按钮。
+ * 固定挂在 NEI 数量控件「+」号下面的那本魔导手册。
  *
  * <p>
- * 绘制入口有三个（NEI 的 renderObjects / postRenderObjects、Forge 的 DrawScreenEvent.Post），
- * 谁先谁后都能画上，同一个状态重复画不会出问题。这样即使某条挂钩没被调用，按钮也能出来。
+ * 位置固定，所以不需要算格子坐标：鼠标悬停任意物品（NEI 物品面板 / 书签 / 背包槽位）就把那件物品
+ * 记成目标，按钮上显示它对应的研究，点一下跳过去。目标保留 15 秒，够你把鼠标挪下来。
  */
 public final class ItemPanelButton {
 
     private static final int SIZE = 16;
-    private static final long LINGER_MS = 2500L;
+    /** 目标物品保留多久（毫秒） */
+    private static final long TARGET_TTL_MS = 15000L;
 
     private static final Set<String> LOGGED_PATHS = new HashSet<String>();
-    /** 诊断日志预算：只打前若干次，免得刷屏 */
-    private static int logBudget = 10;
-    private static int renderCalls;
-    private static boolean announced;
+    private static int logBudget = 6;
 
     private static ItemStack target;
     private static ResearchLink link;
+    private static long targetAt;
     private static int buttonX;
     private static int buttonY;
-    private static long lastSeen;
-    private static boolean active;
-    private static boolean visible;
+    private static boolean drawn;
+    private static String lastAnchor = "?";
 
     private ItemPanelButton() {}
-
-    private static final class Probe {
-
-        final ItemStack stack;
-        final Rectangle4i rect;
-
-        Probe(ItemStack stack, Rectangle4i rect) {
-            this.stack = stack;
-            this.rect = rect;
-        }
-    }
 
     private static boolean inside(int mouseX, int mouseY) {
         return mouseX >= buttonX && mouseX < buttonX + SIZE && mouseY >= buttonY && mouseY < buttonY + SIZE;
@@ -74,69 +60,6 @@ public final class ItemPanelButton {
     private static int clamp(int v, int min, int max) {
         if (max < min) return min;
         return v < min ? min : (v > max ? max : v);
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static Probe probePanel(PanelWidget panel, int mouseX, int mouseY) {
-        if (panel == null) return null;
-        try {
-            ItemStack stack = panel.getStackMouseOver(mouseX, mouseY);
-            if (stack == null) return null;
-
-            ItemsGrid grid = panel.getGrid();
-            if (grid == null) return null;
-
-            ItemsGrid.ItemsGridSlot slot = grid.getSlotMouseOver(mouseX, mouseY);
-            if (slot == null) return null;
-
-            Rectangle4i rect = grid.getSlotRect(slot.slotIndex);
-            if (rect == null) return null;
-
-            return new Probe(stack, rect);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static Probe probeHover(GuiContainer gui, int mouseX, int mouseY) {
-        Probe probe = probePanel(ItemPanels.itemPanel, mouseX, mouseY);
-        if (probe != null) return probe;
-
-        probe = probePanel(ItemPanels.bookmarkPanel, mouseX, mouseY);
-        if (probe != null) return probe;
-
-        try {
-            ItemStack stack = LayoutManager.instance()
-                .getStackUnderMouse(gui, mouseX, mouseY);
-            if (stack != null) return new Probe(stack, new Rectangle4i(mouseX - 22, mouseY - 4, 18, 18));
-        } catch (Throwable ignored) {
-            // 老版本没有这个入口
-        }
-
-        // 最后一层：连 NEI 自己的 objectHandler 链都查一遍（也会包含容器槽位）
-        try {
-            ItemStack stack = GuiContainerManager.getStackMouseOver(gui);
-            if (stack != null) return new Probe(stack, new Rectangle4i(mouseX - 20, mouseY - 22, 18, 18));
-        } catch (Throwable ignored) {
-            // 忽略
-        }
-        return null;
-    }
-
-    /** 三条渲染路径统一入口 */
-    public static void render(GuiContainer gui, int mouseX, int mouseY, String source) {
-        try {
-            update(gui, mouseX, mouseY);
-            draw(gui, mouseX, mouseY);
-        } catch (Throwable t) {
-            // 不能让绘制异常影响游戏
-        }
-        renderCalls++;
-        if (!announced) {
-            announced = true;
-            chat(EnumChatFormatting.GRAY + "[ThaumNEI] 渲染挂钩已生效（" + source + "）");
-        }
-        logOnce(source, gui, mouseX, mouseY);
     }
 
     private static String name(ItemStack stack) {
@@ -148,86 +71,109 @@ public final class ItemPanelButton {
         }
     }
 
-    private static void logOnce(String source, GuiContainer gui, int mouseX, int mouseY) {
+    /** 四层探测，只要能拿到「鼠标下是什么物品」就行，不需要坐标 */
+    private static ItemStack stackUnderMouse(GuiContainer gui, int mouseX, int mouseY) {
         try {
-            if (logBudget <= 0) return;
-            logBudget--;
-
-            StringBuilder sb = new StringBuilder();
-            sb.append("[ThaumNEI] 绘制路径 ")
-                .append(source)
-                .append(" 生效：gui=")
-                .append(
-                    gui.getClass()
-                        .getSimpleName())
-                .append(" mouse=(")
-                .append(mouseX)
-                .append(',')
-                .append(mouseY)
-                .append(") itemPanel=")
-                .append(name(ItemPanels.itemPanel == null ? null : ItemPanels.itemPanel.getStackMouseOver(mouseX, mouseY)))
-                .append(" bookmark=")
-                .append(
-                    name(
-                        ItemPanels.bookmarkPanel == null ? null
-                            : ItemPanels.bookmarkPanel.getStackMouseOver(mouseX, mouseY)))
-                .append(" layout=")
-                .append(
-                    name(
-                        LayoutManager.instance() == null ? null
-                            : LayoutManager.instance()
-                                .getStackUnderMouse(gui, mouseX, mouseY)))
-                .append(" gcm=")
-                .append(name(GuiContainerManager.getStackMouseOver(gui)))
-                .append(" visible=")
-                .append(visible);
-            ThaumNEI.LOG.info(sb.toString());
-        } catch (Throwable t) {
-            ThaumNEI.LOG.info("[ThaumNEI] 绘制路径 {} 生效（诊断异常 {}）", source, t.toString());
-        }
-    }
-
-    public static void update(GuiContainer gui, int mouseX, int mouseY) {
-        visible = false;
-        if (!Config.showNeiButton) {
-            active = false;
-            return;
-        }
-
-        Probe probe = probeHover(gui, mouseX, mouseY);
-        if (probe != null) {
-            ResearchLink found = ResearchIndex.pick(probe.stack);
-            if (found == null && !Config.showUnmappedButton) {
-                active = false;
-                target = null;
-                link = null;
-                return;
+            if (ItemPanels.itemPanel != null) {
+                ItemStack stack = ItemPanels.itemPanel.getStackMouseOver(mouseX, mouseY);
+                if (stack != null) return stack;
             }
-
-            Rectangle4i rect = probe.rect;
-            int bx = rect.x - 20;
-            if (bx < 2) bx = rect.x + 18;
-            buttonX = clamp(bx, 2, gui.width - SIZE - 2);
-            buttonY = clamp(rect.y, 2, gui.height - SIZE - 2);
-
-            target = probe.stack;
-            link = found;
-            lastSeen = System.currentTimeMillis();
-            active = true;
-            visible = true;
-            return;
+        } catch (Throwable ignored) {
+            // 继续下一层
         }
-
-        if (active && target != null && System.currentTimeMillis() - lastSeen < LINGER_MS) {
-            if (inside(mouseX, mouseY)) lastSeen = System.currentTimeMillis();
-            visible = true;
-            return;
+        try {
+            if (ItemPanels.bookmarkPanel != null) {
+                ItemStack stack = ItemPanels.bookmarkPanel.getStackMouseOver(mouseX, mouseY);
+                if (stack != null) return stack;
+            }
+        } catch (Throwable ignored) {
+            // 继续下一层
         }
-        active = false;
+        try {
+            ItemStack stack = LayoutManager.instance()
+                .getStackUnderMouse(gui, mouseX, mouseY);
+            if (stack != null) return stack;
+        } catch (Throwable ignored) {
+            // 继续下一层
+        }
+        try {
+            return GuiContainerManager.getStackMouseOver(gui);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
-    public static void draw(GuiContainer gui, int mouseX, int mouseY) {
-        if (!visible || target == null) return;
+    /** 三条渲染路径统一入口 */
+    public static void render(GuiContainer gui, int mouseX, int mouseY, String source) {
+        try {
+            update(gui, mouseX, mouseY);
+            draw(gui, mouseX, mouseY);
+        } catch (Throwable t) {
+            // 不能让绘制异常影响游戏
+        }
+        logOnce(source, gui, mouseX, mouseY);
+    }
+
+    private static void update(GuiContainer gui, int mouseX, int mouseY) {
+        drawn = false;
+        if (!Config.showNeiButton) return;
+
+        ItemStack hovered = stackUnderMouse(gui, mouseX, mouseY);
+        if (hovered != null) {
+            if (target != hovered) {
+                target = hovered;
+                link = ResearchIndex.pick(hovered);
+            }
+            targetAt = System.currentTimeMillis();
+        } else if (target != null && System.currentTimeMillis() - targetAt > TARGET_TTL_MS) {
+            target = null;
+            link = null;
+        }
+
+        // 锚点：NEI 数量控件（- 一组 +）的 + 号正下方；贴到屏幕底边就改放上方
+        int x;
+        int y;
+        boolean anchored = false;
+        int anchorW = 0;
+        int anchorH = 0;
+        try {
+            // "+" 按钮。数量控件是 less(+/-) quantity(+) more 这一排，more 就是加号
+            Button plus = LayoutManager.more;
+            if (plus != null && plus.w > 0) {
+                x = plus.x + plus.w - SIZE;
+                y = plus.y + plus.h + 2;
+                anchorW = plus.w;
+                anchorH = plus.h;
+                if (y + SIZE > gui.height - 2) y = plus.y - SIZE - 2;
+                buttonX = clamp(x, 2, gui.width - SIZE - 2);
+                buttonY = clamp(y, 2, gui.height - SIZE - 2);
+                anchored = true;
+            } else {
+                ItemQuantityField quantity = LayoutManager.quantity;
+                if (quantity != null && quantity.w > 0) {
+                    x = quantity.x + quantity.w - SIZE;
+                    y = quantity.y + quantity.h + 2;
+                    anchorW = quantity.w;
+                    anchorH = quantity.h;
+                    if (y + SIZE > gui.height - 2) y = quantity.y - SIZE - 2;
+                    buttonX = clamp(x, 2, gui.width - SIZE - 2);
+                    buttonY = clamp(y, 2, gui.height - SIZE - 2);
+                    anchored = true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 退回右下角
+        }
+        lastAnchor = anchored ? ("more/quantity " + anchorW + "x" + anchorH) : "corner";
+        if (!anchored) {
+            buttonX = clamp(gui.width - SIZE - 6, 2, gui.width - SIZE - 2);
+            buttonY = clamp(gui.height - SIZE - 24, 2, gui.height - SIZE - 2);
+        }
+        drawn = true;
+    }
+
+    private static void draw(GuiContainer gui, int mouseX, int mouseY) {
+        if (!drawn) return;
         boolean hovered = inside(mouseX, mouseY);
         boolean known = link != null;
 
@@ -245,16 +191,18 @@ public final class ItemPanelButton {
             } catch (Throwable t) {
                 icon = target;
             }
-            GL11.glEnable(GL11.GL_DEPTH_TEST);
-            RenderHelper.enableGUIStandardItemLighting();
-            if (!known) GL11.glColor4f(0.35F, 0.35F, 0.35F, 1.0F);
-            GuiContainerManager.drawItem(buttonX, buttonY, icon, true, "");
-            RenderHelper.disableStandardItemLighting();
-            GL11.glDisable(GL11.GL_LIGHTING);
-            GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+            if (icon != null) {
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
+                RenderHelper.enableGUIStandardItemLighting();
+                if (!known) GL11.glColor4f(0.35F, 0.35F, 0.35F, 1.0F);
+                GuiContainerManager.drawItem(buttonX, buttonY, icon, true, "");
+                RenderHelper.disableStandardItemLighting();
+                GL11.glDisable(GL11.GL_LIGHTING);
+                GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+            }
 
             if (hovered) {
-                drawLabel(mouseX, mouseY);
+                drawLabel();
             }
         } catch (Throwable t) {
             // 静默
@@ -264,7 +212,7 @@ public final class ItemPanelButton {
         }
     }
 
-    private static void drawLabel(int mouseX, int mouseY) {
+    private static void drawLabel() {
         String text;
         int color;
         if (link != null) {
@@ -274,43 +222,60 @@ public final class ItemPanelButton {
                 text = link.research.key;
             }
             color = 0xFFE8C46A;
+        } else if (target != null) {
+            text = name(target) + " \u2014 \u6ca1\u6709\u5bf9\u5e94\u7684\u795e\u79d8\u7814\u7a76";
+            color = 0xFFAAAAAA;
         } else {
-            text = "\u6ca1\u6709\u5bf9\u5e94\u7684\u795e\u79d8\u7814\u7a76";
+            text = "\u5148\u628a\u9f20\u6807\u653e\u5230\u7269\u54c1\u4e0a";
             color = 0xFFAAAAAA;
         }
-        if (text == null || text.isEmpty()) return;
 
         FontRenderer font = Minecraft.getMinecraft().fontRenderer;
         int w = font.getStringWidth(text);
-        int x = buttonX - w - 6;
-        int y = buttonY + 4;
-        if (x < 2) x = buttonX + SIZE + 6;
+        int x = buttonX + SIZE - w;
+        int y = buttonY - 12;
+        if (y < 2) y = buttonY + SIZE + 3;
+        if (x < 2) x = 2;
 
         Gui.drawRect(x - 3, y - 3, x + w + 3, y + 9, 0xC0101010);
         font.drawStringWithShadow(text, x, y, color);
     }
 
+    /** 返回 true 表示这次点击被按钮吃掉了 */
     public static boolean click(int mouseX, int mouseY) {
-        if (!visible || target == null || !inside(mouseX, mouseY)) return false;
+        if (!drawn || !inside(mouseX, mouseY)) return false;
 
-        ResearchLink current = link;
-        ItemStack stack = target;
-        active = false;
-        visible = false;
-
-        if (current != null) {
-            ResearchGuiOpener.open(current);
+        if (link == null) {
+            chat(
+                EnumChatFormatting.GRAY + "[ThaumNEI] "
+                    + (target == null ? "\u5148\u628a\u9f20\u6807\u653e\u5230\u7269\u54c1\u4e0a"
+                        : EnumChatFormatting.WHITE + name(target) + EnumChatFormatting.GRAY + " 没有对应的神秘研究"));
             return true;
         }
 
-        String name = name(stack);
-        chat(
-            EnumChatFormatting.GRAY + "[ThaumNEI] "
-                + EnumChatFormatting.WHITE
-                + name
-                + EnumChatFormatting.GRAY
-                + " 没有对应的神秘研究");
+        ResearchGuiOpener.open(link);
         return true;
+    }
+
+    private static void logOnce(String source, GuiContainer gui, int mouseX, int mouseY) {
+        try {
+            if (logBudget <= 0 || !LOGGED_PATHS.add(source)) return;
+            logBudget--;
+            ThaumNEI.LOG.info(
+                "[ThaumNEI] 按钮 via {} gui={} mouse=({},{}) 位置=({},{}) 锚点={} 目标={} 研究={}",
+                source,
+                gui.getClass()
+                    .getSimpleName(),
+                mouseX,
+                mouseY,
+                buttonX,
+                buttonY,
+                lastAnchor,
+                name(target),
+                link == null ? "无" : link.key());
+        } catch (Throwable ignored) {
+            // 诊断失败无所谓
+        }
     }
 
     private static void chat(String message) {
@@ -323,7 +288,7 @@ public final class ItemPanelButton {
     }
 
     public static boolean isVisible() {
-        return visible;
+        return drawn;
     }
 
     public static ItemStack getTarget() {
