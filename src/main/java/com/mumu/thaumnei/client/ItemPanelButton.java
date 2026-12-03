@@ -1,11 +1,14 @@
 package com.mumu.thaumnei.client;
 
+import java.lang.reflect.Field;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.item.ItemStack;
@@ -22,9 +25,15 @@ import com.mumu.thaumnei.research.ResearchLink;
 
 import codechicken.nei.Button;
 import codechicken.nei.ItemPanels;
+import codechicken.nei.PositionedStack;
+import codechicken.nei.Widget;
+import codechicken.nei.WidgetContainer;
 import codechicken.nei.ItemQuantityField;
 import codechicken.nei.LayoutManager;
 import codechicken.nei.guihook.GuiContainerManager;
+import codechicken.nei.recipe.GuiRecipe;
+import codechicken.nei.recipe.GuiRecipeButton;
+import codechicken.nei.recipe.widget.RecipeWidget;
 import thaumcraft.common.config.ConfigItems;
 
 /**
@@ -118,6 +127,24 @@ public final class ItemPanelButton {
         drawn = false;
         if (!Config.showNeiButton) return;
 
+        // 1) 配方界面：挂到右侧按钮列最下面那个（就是覆盖合成表的 + / - 那一列）的下方
+        GuiRecipeButton column = recipeColumnBottom();
+        if (column != null) {
+            buttonX = clamp(column.xPosition + (column.width - SIZE) / 2, 2, gui.width - SIZE - 2);
+            buttonY = clamp(column.yPosition + column.height + 2, 2, gui.height - SIZE - 2);
+            lastAnchor = "recipeColumn@" + column.getClass().getSimpleName();
+
+            ItemStack output = recipeResult(column);
+            if (output != null) {
+                target = output;
+                link = ResearchIndex.pick(output);
+                targetAt = System.currentTimeMillis();
+            }
+            drawn = true;
+            return;
+        }
+
+        // 2) 其它界面：跟着鼠标下悬停的物品
         ItemStack hovered = stackUnderMouse(gui, mouseX, mouseY);
         if (hovered != null) {
             if (target != hovered) {
@@ -130,20 +157,16 @@ public final class ItemPanelButton {
             link = null;
         }
 
-        // 锚点：NEI 数量控件（- 一组 +）的 + 号正下方；贴到屏幕底边就改放上方
+        // 3) 锚点：NEI 数量控件的 + 号正下方；贴到屏幕底边就改放上方
         int x;
         int y;
         boolean anchored = false;
-        int anchorW = 0;
-        int anchorH = 0;
         try {
-            // "+" 按钮。数量控件是 less(+/-) quantity(+) more 这一排，more 就是加号
             Button plus = LayoutManager.more;
             if (plus != null && plus.w > 0) {
                 x = plus.x + plus.w - SIZE;
                 y = plus.y + plus.h + 2;
-                anchorW = plus.w;
-                anchorH = plus.h;
+                lastAnchor = "more";
                 if (y + SIZE > gui.height - 2) y = plus.y - SIZE - 2;
                 buttonX = clamp(x, 2, gui.width - SIZE - 2);
                 buttonY = clamp(y, 2, gui.height - SIZE - 2);
@@ -153,8 +176,7 @@ public final class ItemPanelButton {
                 if (quantity != null && quantity.w > 0) {
                     x = quantity.x + quantity.w - SIZE;
                     y = quantity.y + quantity.h + 2;
-                    anchorW = quantity.w;
-                    anchorH = quantity.h;
+                    lastAnchor = "quantity";
                     if (y + SIZE > gui.height - 2) y = quantity.y - SIZE - 2;
                     buttonX = clamp(x, 2, gui.width - SIZE - 2);
                     buttonY = clamp(y, 2, gui.height - SIZE - 2);
@@ -164,12 +186,67 @@ public final class ItemPanelButton {
         } catch (Throwable ignored) {
             // 退回右下角
         }
-        lastAnchor = anchored ? ("more/quantity " + anchorW + "x" + anchorH) : "corner";
         if (!anchored) {
+            lastAnchor = "corner";
             buttonX = clamp(gui.width - SIZE - 6, 2, gui.width - SIZE - 2);
             buttonY = clamp(gui.height - SIZE - 24, 2, gui.height - SIZE - 2);
         }
         drawn = true;
+    }
+
+    private static Object readField(Object obj, String name) {
+        for (Class<?> c = obj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Field field = c.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(obj);
+            } catch (NoSuchFieldException ignored) {
+                // 往父类找
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** 配方界面右侧按钮列最下面那个按钮；不是配方界面就返回 null */
+    private static GuiRecipeButton recipeColumnBottom() {
+        try {
+            GuiScreen screen = Minecraft.getMinecraft().currentScreen;
+            if (!(screen instanceof GuiRecipe)) return null;
+
+            Object container = readField(screen, "container");
+            if (!(container instanceof WidgetContainer)) return null;
+
+            List<Widget> widgets = ((WidgetContainer) container).getWidgets();
+            if (widgets == null) return null;
+
+            for (Widget widget : widgets) {
+                if (!(widget instanceof RecipeWidget)) continue;
+                List<GuiRecipeButton> buttons = ((RecipeWidget) widget).getRecipeButtons();
+                if (buttons == null || buttons.isEmpty()) continue;
+
+                GuiRecipeButton best = null;
+                for (GuiRecipeButton button : buttons) {
+                    if (button == null) continue;
+                    if (best == null || button.yPosition > best.yPosition) best = button;
+                }
+                if (best != null) return best;
+            }
+        } catch (Throwable ignored) {
+            // 版本差异就算了，退回其它锚点
+        }
+        return null;
+    }
+
+    /** 这个按钮对应的配方产物 */
+    private static ItemStack recipeResult(GuiRecipeButton button) {
+        try {
+            PositionedStack stack = button.handlerRef.handler.getResultStack(button.handlerRef.recipeIndex);
+            return stack == null ? null : stack.item;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static void draw(GuiContainer gui, int mouseX, int mouseY) {
