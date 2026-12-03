@@ -12,16 +12,13 @@ public class ThaumDrawHandler implements IContainerDrawHandler {
 
     @Override
     public void renderObjects(GuiContainer gui, int mousex, int mousey) {
-        try {
-            ItemPanelButton.update(gui, mousex, mousey);
-            ItemPanelButton.draw(gui, mousex, mousey);
-        } catch (Throwable t) {
-            // 任何异常都不能把 NEI 的绘制流程带崩
-        }
+        ItemPanelButton.render(gui, mousex, mousey, "nei.renderObjects");
     }
 
     @Override
-    public void postRenderObjects(GuiContainer gui, int mousex, int mousey) {}
+    public void postRenderObjects(GuiContainer gui, int mousex, int mousey) {
+        ItemPanelButton.render(gui, mousex, mousey, "nei.postRenderObjects");
+    }
 
     @Override
     public void renderSlotUnderlay(GuiContainer gui, Slot slot) {}

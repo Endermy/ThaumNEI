@@ -1,5 +1,8 @@
 package com.mumu.thaumnei.client;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
@@ -26,30 +29,30 @@ import codechicken.nei.guihook.GuiContainerManager;
 import thaumcraft.common.config.ConfigItems;
 
 /**
- * NEI 面板旁边那本「魔导手册」小按钮：画出来 + 记住是哪个物品 + 处理点击。
+ * NEI 面板旁边那本「魔导手册」小按钮。
  *
  * <p>
- * 悬停目标按顺序查：物品面板 → 书签面板 → NEI 其它控件。书签面板同样是个
- * {@link PanelWidget}，玩家搜完东西顺手点书签是很常见的路径，只认物品面板会漏。
- *
- * <p>
- * 按钮永远画在格子**外面**，所以点它不会影响正常取物品。
+ * 绘制入口有三个（NEI 的 renderObjects / postRenderObjects、Forge 的 DrawScreenEvent.Post），
+ * 谁先谁后都能画上，同一个状态重复画不会出问题。这样即使某条挂钩没被调用，按钮也能出来。
  */
 public final class ItemPanelButton {
 
     private static final int SIZE = 16;
-    /** 鼠标离开物品后按钮还保留多久（毫秒），方便把光标挪过去点它 */
     private static final long LINGER_MS = 2500L;
 
+    private static final Set<String> LOGGED_PATHS = new HashSet<String>();
+    /** 诊断日志预算：只打前若干次，免得刷屏 */
+    private static int logBudget = 10;
+    private static int renderCalls;
+    private static boolean announced;
+
     private static ItemStack target;
-    /** 可能为 null：物品没有对应研究 */
     private static ResearchLink link;
     private static int buttonX;
     private static int buttonY;
     private static long lastSeen;
     private static boolean active;
     private static boolean visible;
-    private static boolean loggedFirstHit;
 
     private ItemPanelButton() {}
 
@@ -73,10 +76,6 @@ public final class ItemPanelButton {
         return v < min ? min : (v > max ? max : v);
     }
 
-    /**
-     * 只用 NEI 2.3 ~ 2.8 都有的三个方法取「鼠标下的格子」：
-     * {@code PanelWidget.getStackMouseOver} / {@code ItemsGrid.getSlotMouseOver} / {@code ItemsGrid.getSlotRect}。
-     */
     @SuppressWarnings("rawtypes")
     private static Probe probePanel(PanelWidget panel, int mouseX, int mouseY) {
         if (panel == null) return null;
@@ -106,7 +105,6 @@ public final class ItemPanelButton {
         probe = probePanel(ItemPanels.bookmarkPanel, mouseX, mouseY);
         if (probe != null) return probe;
 
-        // 其它 NEI 控件：拿得到物品，拿不到格子位置，就贴在光标左上角
         try {
             ItemStack stack = LayoutManager.instance()
                 .getStackUnderMouse(gui, mouseX, mouseY);
@@ -114,10 +112,81 @@ public final class ItemPanelButton {
         } catch (Throwable ignored) {
             // 老版本没有这个入口
         }
+
+        // 最后一层：连 NEI 自己的 objectHandler 链都查一遍（也会包含容器槽位）
+        try {
+            ItemStack stack = GuiContainerManager.getStackMouseOver(gui);
+            if (stack != null) return new Probe(stack, new Rectangle4i(mouseX - 20, mouseY - 22, 18, 18));
+        } catch (Throwable ignored) {
+            // 忽略
+        }
         return null;
     }
 
-    /** 每帧更新按钮位置/可见性 */
+    /** 三条渲染路径统一入口 */
+    public static void render(GuiContainer gui, int mouseX, int mouseY, String source) {
+        try {
+            update(gui, mouseX, mouseY);
+            draw(gui, mouseX, mouseY);
+        } catch (Throwable t) {
+            // 不能让绘制异常影响游戏
+        }
+        renderCalls++;
+        if (!announced) {
+            announced = true;
+            chat(EnumChatFormatting.GRAY + "[ThaumNEI] 渲染挂钩已生效（" + source + "）");
+        }
+        logOnce(source, gui, mouseX, mouseY);
+    }
+
+    private static String name(ItemStack stack) {
+        if (stack == null) return "null";
+        try {
+            return stack.getDisplayName();
+        } catch (Throwable t) {
+            return String.valueOf(stack.getItem());
+        }
+    }
+
+    private static void logOnce(String source, GuiContainer gui, int mouseX, int mouseY) {
+        try {
+            if (logBudget <= 0) return;
+            logBudget--;
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("[ThaumNEI] 绘制路径 ")
+                .append(source)
+                .append(" 生效：gui=")
+                .append(
+                    gui.getClass()
+                        .getSimpleName())
+                .append(" mouse=(")
+                .append(mouseX)
+                .append(',')
+                .append(mouseY)
+                .append(") itemPanel=")
+                .append(name(ItemPanels.itemPanel == null ? null : ItemPanels.itemPanel.getStackMouseOver(mouseX, mouseY)))
+                .append(" bookmark=")
+                .append(
+                    name(
+                        ItemPanels.bookmarkPanel == null ? null
+                            : ItemPanels.bookmarkPanel.getStackMouseOver(mouseX, mouseY)))
+                .append(" layout=")
+                .append(
+                    name(
+                        LayoutManager.instance() == null ? null
+                            : LayoutManager.instance()
+                                .getStackUnderMouse(gui, mouseX, mouseY)))
+                .append(" gcm=")
+                .append(name(GuiContainerManager.getStackMouseOver(gui)))
+                .append(" visible=")
+                .append(visible);
+            ThaumNEI.LOG.info(sb.toString());
+        } catch (Throwable t) {
+            ThaumNEI.LOG.info("[ThaumNEI] 绘制路径 {} 生效（诊断异常 {}）", source, t.toString());
+        }
+    }
+
     public static void update(GuiContainer gui, int mouseX, int mouseY) {
         visible = false;
         if (!Config.showNeiButton) {
@@ -146,21 +215,9 @@ public final class ItemPanelButton {
             lastSeen = System.currentTimeMillis();
             active = true;
             visible = true;
-
-            if (!loggedFirstHit) {
-                loggedFirstHit = true;
-                String name;
-                try {
-                    name = probe.stack.getDisplayName();
-                } catch (Throwable t) {
-                    name = probe.stack.getUnlocalizedName();
-                }
-                ThaumNEI.LOG.info("[ThaumNEI] 首次命中悬停物品：{}（研究：{}）", name, found == null ? "无" : found.key());
-            }
             return;
         }
 
-        // 光标已经离开物品（挪到按钮上），按钮再保留一会儿
         if (active && target != null && System.currentTimeMillis() - lastSeen < LINGER_MS) {
             if (inside(mouseX, mouseY)) lastSeen = System.currentTimeMillis();
             visible = true;
@@ -197,17 +254,17 @@ public final class ItemPanelButton {
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
 
             if (hovered) {
-                drawLabel(gui, mouseX, mouseY);
+                drawLabel(mouseX, mouseY);
             }
         } catch (Throwable t) {
-            // 绘制异常不能影响游戏，静默忽略
+            // 静默
         } finally {
             GL11.glPopMatrix();
             GL11.glPopAttrib();
         }
     }
 
-    private static void drawLabel(GuiContainer gui, int mouseX, int mouseY) {
+    private static void drawLabel(int mouseX, int mouseY) {
         String text;
         int color;
         if (link != null) {
@@ -233,7 +290,6 @@ public final class ItemPanelButton {
         font.drawStringWithShadow(text, x, y, color);
     }
 
-    /** 返回 true 表示这次点击被按钮吃掉了 */
     public static boolean click(int mouseX, int mouseY) {
         if (!visible || target == null || !inside(mouseX, mouseY)) return false;
 
@@ -247,12 +303,7 @@ public final class ItemPanelButton {
             return true;
         }
 
-        String name;
-        try {
-            name = stack.getDisplayName();
-        } catch (Throwable t) {
-            name = stack.getUnlocalizedName();
-        }
+        String name = name(stack);
         chat(
             EnumChatFormatting.GRAY + "[ThaumNEI] "
                 + EnumChatFormatting.WHITE
@@ -267,7 +318,7 @@ public final class ItemPanelButton {
             Minecraft mc = Minecraft.getMinecraft();
             if (mc.thePlayer != null) mc.thePlayer.addChatMessage(new ChatComponentText(message));
         } catch (Throwable ignored) {
-            // 聊天栏异常不影响功能
+            // 忽略
         }
     }
 

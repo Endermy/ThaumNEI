@@ -1,5 +1,6 @@
 package com.mumu.thaumnei;
 
+import com.mumu.thaumnei.client.ButtonOverlay;
 import com.mumu.thaumnei.client.NeiHooks;
 import com.mumu.thaumnei.client.ResearchOverlay;
 
@@ -20,6 +21,7 @@ public class ClientProxy extends CommonProxy {
     public void init(FMLInitializationEvent event) {
         super.init(event);
         MinecraftForge.EVENT_BUS.register(new ResearchOverlay());
+        MinecraftForge.EVENT_BUS.register(new ButtonOverlay());
     }
 
     @Override
