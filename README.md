@@ -37,6 +37,8 @@ cd ThaumNEI
 
 产物：`build/libs/thaumnei-1.0.0.jar`（不带 `-sources` / `-dev` 的那个）。
 
+版本号取自 git tag（`git describe`），没有 tag 就会变成 `NO-GIT-TAG-SET`；想换版本号就 `git tag 1.0.1` 再构建。
+
 第一次构建会很慢：要下 Minecraft 1.7.10、Forge 10.13.4.1614、Thaumcraft dev jar、NEI dev jar，还要反编译 Minecraft。之后的构建都是秒级。
 
 想在开发环境里直接跑：
