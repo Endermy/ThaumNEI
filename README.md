@@ -29,7 +29,7 @@
 
 ## 装完不显示？按这个顺序查
 
-1. **确认 jar 真的在 `mods/` 里**，并且是 `thaumnei-1.0.0.jar`（不是 `-dev` / `-sources`）。
+1. **确认 jar 真的在 `mods/` 里**，并且是 `thaumnei-1.0.1.jar`（不是 `-dev` / `-sources`）。
 2. 启动后打开 `logs/latest.log`，搜索 `ThaumNEI`：
    - `[ThaumNEI] NEI 挂钩注册完成` 或 `已在 postInit 兜底注册` → 挂钩成功
    - 什么都没有 → mod 根本没加载（jar 位置不对 / 被启动器隔离）
@@ -51,7 +51,7 @@ cd ThaumNEI
 ./gradlew build
 ```
 
-产物：`build/libs/thaumnei-1.0.0.jar`（不带 `-sources` / `-dev` 的那个）。
+产物：`build/libs/thaumnei-1.0.1.jar`（不带 `-sources` / `-dev` 的那个）。
 
 版本号取自 git tag（`git describe`），没有 tag 就会变成 `NO-GIT-TAG-SET`；想换版本号就 `git tag 1.0.1` 再构建。
 
