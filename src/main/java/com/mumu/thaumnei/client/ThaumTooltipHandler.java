@@ -7,7 +7,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumChatFormatting;
 
 import com.mumu.thaumnei.Config;
-import com.mumu.thaumnei.research.ResearchIndex;
 import com.mumu.thaumnei.research.ResearchLink;
 import com.mumu.thaumnei.util.Lang;
 
@@ -34,10 +33,10 @@ public class ThaumTooltipHandler implements IContainerTooltipHandler {
         if (!Config.showTooltipHint || itemstack == null || currenttip == null) return currenttip;
         if (!ItemPanelButton.isVisible()) return currenttip;
 
-        ResearchLink link = ResearchIndex.pick(itemstack);
+        ResearchLink link = ItemPanelButton.getLink();
         if (link == null) return currenttip;
 
-        String hint = Lang.get("thaumnei.tip.book", "\u25b6 左侧书本：查看神秘研究");
+        String hint = Lang.get("thaumnei.tip.book", "\u25b6 \u5de6\u4fa7\u4e66\u672c\uff1a\u67e5\u770b\u5bf9\u5e94\u7684\u795e\u79d8\u7814\u7a76");
         currenttip.add(EnumChatFormatting.DARK_GRAY + "" + EnumChatFormatting.ITALIC + hint);
         return currenttip;
     }

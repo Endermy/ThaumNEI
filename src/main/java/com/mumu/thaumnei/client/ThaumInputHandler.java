@@ -29,7 +29,11 @@ public class ThaumInputHandler implements IContainerInputHandler {
     @Override
     public boolean mouseClicked(GuiContainer gui, int mousex, int mousey, int button) {
         if (button != 0) return false;
-        return ItemPanelButton.click(mousex, mousey);
+        try {
+            return ItemPanelButton.click(mousex, mousey);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     @Override

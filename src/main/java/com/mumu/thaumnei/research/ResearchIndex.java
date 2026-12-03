@@ -5,10 +5,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.IRecipe;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.EnumChatFormatting;
 
+import com.mumu.thaumnei.Config;
 import com.mumu.thaumnei.ThaumNEI;
 
 import thaumcraft.api.ThaumcraftApi;
@@ -68,7 +72,35 @@ public final class ResearchIndex {
 
         indexGlobalRecipes();
 
-        ThaumNEI.LOG.info("[ThaumNEI] 研究索引构建完成：{} 种物品", INDEX.size());
+        int researchCount = 0;
+        try {
+            java.util.Set<String> keys = new java.util.HashSet<String>();
+            for (List<ResearchLink> list : INDEX.values()) {
+                for (ResearchLink l : list) keys.add(l.research.key);
+            }
+            researchCount = keys.size();
+        } catch (Throwable ignored) {
+            // 统计失败不影响功能
+        }
+
+        ThaumNEI.LOG.info("[ThaumNEI] 研究索引构建完成：{} 种物品 / {} 条研究", INDEX.size(), researchCount);
+        if (Config.chatFeedback) notifyReady(INDEX.size());
+    }
+
+    private static void notifyReady(int itemCount) {
+        try {
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc == null || mc.thePlayer == null) return;
+            mc.thePlayer.addChatMessage(
+                new ChatComponentText(
+                    EnumChatFormatting.GRAY + "[ThaumNEI] "
+                        + EnumChatFormatting.WHITE
+                        + "\u5df2\u5c31\u7eea\uff1a"
+                        + itemCount
+                        + " \u79cd\u7269\u54c1\u53ef\u8df3\u8f6c\u795e\u79d8\u7814\u7a76"));
+        } catch (Throwable ignored) {
+            // 聊天栏异常不影响功能
+        }
     }
 
     private static void indexResearch(ResearchItem research) {

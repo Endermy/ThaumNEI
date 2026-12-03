@@ -6,6 +6,8 @@ import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.EnumChatFormatting;
 
 import org.lwjgl.opengl.GL11;
 
@@ -21,7 +23,10 @@ import codechicken.nei.guihook.GuiContainerManager;
 import thaumcraft.common.config.ConfigItems;
 
 /**
- * NEI 物品面板左上角那本「魔导手册」小按钮：画出来 + 记住是哪个物品 + 处理点击。
+ * NEI 物品面板左侧那本「魔导手册」小按钮：画出来 + 记住是哪个物品 + 处理点击。
+ *
+ * <p>
+ * 按钮永远画在格子**外面**（左边 20px），所以点它不会影响正常取物品。
  */
 public final class ItemPanelButton {
 
@@ -30,6 +35,8 @@ public final class ItemPanelButton {
     private static final long LINGER_MS = 2500L;
 
     private static ItemStack target;
+    /** 可能为 null：物品没有对应研究 */
+    private static ResearchLink link;
     private static int buttonX;
     private static int buttonY;
     private static long lastSeen;
@@ -67,11 +74,11 @@ public final class ItemPanelButton {
 
         ItemPanel.ItemPanelSlot slot = slotUnderMouse(mouseX, mouseY);
         if (slot != null && slot.item != null) {
-            ResearchLink link = ResearchIndex.pick(slot.item);
-            if (link == null) {
-                // 悬停在跟神秘学无关的物品上：立刻收掉，别让上一件物品的书残留
+            ResearchLink found = ResearchIndex.pick(slot.item);
+            if (found == null && !Config.showUnmappedButton) {
                 active = false;
                 target = null;
+                link = null;
                 return;
             }
 
@@ -88,6 +95,7 @@ public final class ItemPanelButton {
             buttonY = clamp(rect.y, 2, gui.height - SIZE - 2);
 
             target = slot.item;
+            link = found;
             lastSeen = System.currentTimeMillis();
             active = true;
             visible = true;
@@ -106,17 +114,14 @@ public final class ItemPanelButton {
     public static void draw(GuiContainer gui, int mouseX, int mouseY) {
         if (!visible || target == null) return;
         boolean hovered = inside(mouseX, mouseY);
+        boolean known = link != null;
 
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         GL11.glPushMatrix();
         try {
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            Gui.drawRect(
-                buttonX - 1,
-                buttonY - 1,
-                buttonX + SIZE + 1,
-                buttonY + SIZE + 1,
-                hovered ? 0xFFE8C46A : 0xFF3A2F1B);
+            int border = known ? (hovered ? 0xFFE8C46A : 0xFF6B5424) : (hovered ? 0xFF8A8A8A : 0xFF3A3A3A);
+            Gui.drawRect(buttonX - 1, buttonY - 1, buttonX + SIZE + 1, buttonY + SIZE + 1, border);
             Gui.drawRect(buttonX, buttonY, buttonX + SIZE, buttonY + SIZE, 0xCC120E06);
 
             ItemStack icon;
@@ -127,6 +132,7 @@ public final class ItemPanelButton {
             }
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             RenderHelper.enableGUIStandardItemLighting();
+            if (!known) GL11.glColor4f(0.35F, 0.35F, 0.35F, 1.0F);
             GuiContainerManager.drawItem(buttonX, buttonY, icon, true, "");
             RenderHelper.disableStandardItemLighting();
             GL11.glDisable(GL11.GL_LIGHTING);
@@ -144,14 +150,18 @@ public final class ItemPanelButton {
     }
 
     private static void drawLabel(GuiContainer gui, int mouseX, int mouseY) {
-        ResearchLink link = ResearchIndex.pick(target);
-        if (link == null) return;
-
         String text;
-        try {
-            text = link.research.getName();
-        } catch (Throwable t) {
-            text = link.research.key;
+        int color;
+        if (link != null) {
+            try {
+                text = link.research.getName();
+            } catch (Throwable t) {
+                text = link.research.key;
+            }
+            color = 0xFFE8C46A;
+        } else {
+            text = "\u6ca1\u6709\u5bf9\u5e94\u7684\u795e\u79d8\u7814\u7a76";
+            color = 0xFFAAAAAA;
         }
         if (text == null || text.isEmpty()) return;
 
@@ -162,19 +172,41 @@ public final class ItemPanelButton {
         if (x < 2) x = buttonX + SIZE + 6;
 
         Gui.drawRect(x - 3, y - 3, x + w + 3, y + 9, 0xC0101010);
-        font.drawStringWithShadow(text, x, y, 0xFFE8C46A);
+        font.drawStringWithShadow(text, x, y, color);
     }
 
     /** 返回 true 表示这次点击被按钮吃掉了 */
     public static boolean click(int mouseX, int mouseY) {
         if (!visible || target == null || !inside(mouseX, mouseY)) return false;
-        ResearchLink link = ResearchIndex.pick(target);
-        if (link == null) return false;
 
+        ResearchLink current = link;
+        ItemStack stack = target;
         active = false;
         visible = false;
-        ResearchGuiOpener.open(link);
+
+        if (current != null) {
+            ResearchGuiOpener.open(current);
+            return true;
+        }
+
+        String name;
+        try {
+            name = stack.getDisplayName();
+        } catch (Throwable t) {
+            name = stack.getUnlocalizedName();
+        }
+        chat(EnumChatFormatting.GRAY + "[ThaumNEI] " + EnumChatFormatting.WHITE + name
+            + EnumChatFormatting.GRAY + " 没有对应的神秘研究");
         return true;
+    }
+
+    private static void chat(String message) {
+        try {
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc.thePlayer != null) mc.thePlayer.addChatMessage(new ChatComponentText(message));
+        } catch (Throwable ignored) {
+            // 聊天栏异常不影响功能
+        }
     }
 
     public static boolean isVisible() {
@@ -183,5 +215,9 @@ public final class ItemPanelButton {
 
     public static ItemStack getTarget() {
         return target;
+    }
+
+    public static ResearchLink getLink() {
+        return link;
     }
 }
