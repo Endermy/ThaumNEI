@@ -40,6 +40,17 @@ public final class ItemPanelButton {
 
     private static final int SIZE = 16;
 
+    private static final class ColumnHit {
+
+        final RecipeWidget widget;
+        final GuiRecipeButton button;
+
+        ColumnHit(RecipeWidget widget, GuiRecipeButton button) {
+            this.widget = widget;
+            this.button = button;
+        }
+    }
+
     private static ItemStack target;
     private static ResearchLink link;
     private static int buttonX;
@@ -80,13 +91,17 @@ public final class ItemPanelButton {
         drawn = false;
         if (!Config.showNeiButton) return;
 
-        GuiRecipeButton column = recipeColumnBottom();
+        ColumnHit column = recipeColumn();
         if (column == null) return;
 
-        buttonX = clamp(column.xPosition + (column.width - SIZE) / 2, 2, gui.width - SIZE - 2);
-        buttonY = clamp(column.yPosition + column.height + 2, 2, gui.height - SIZE - 2);
+        // GuiRecipeButton 的 x/y 是 RecipeWidget 的局部坐标，要加上 widget 自己的绝对位置
+        int absX = column.widget.x + column.button.xPosition;
+        int absY = column.widget.y + column.button.yPosition;
 
-        ItemStack output = recipeResult(column);
+        buttonX = clamp(absX + (column.button.width - SIZE) / 2, 2, gui.width - SIZE - 2);
+        buttonY = clamp(absY + column.button.height + 2, 2, gui.height - SIZE - 2);
+
+        ItemStack output = recipeResult(column.button);
         if (output != null) {
             target = output;
             link = ResearchIndex.pick(output);
@@ -99,13 +114,19 @@ public final class ItemPanelButton {
         if (!logged) {
             logged = true;
             ThaumNEI.LOG.info(
-                "[ThaumNEI] 配方按钮列 -> {} at ({},{}) size {}x{}，产物={}，研究={}",
-                column.getClass()
+                "[ThaumNEI] 配方按钮列 -> {} 局部({},{}) widget=({},{}) 绝对({},{}) size {}x{}，书放在({},{})，产物={}，研究={}",
+                column.button.getClass()
                     .getSimpleName(),
-                column.xPosition,
-                column.yPosition,
-                column.width,
-                column.height,
+                column.button.xPosition,
+                column.button.yPosition,
+                column.widget.x,
+                column.widget.y,
+                absX,
+                absY,
+                column.button.width,
+                column.button.height,
+                buttonX,
+                buttonY,
                 name(output),
                 link == null ? "无" : link.key());
         }
@@ -210,8 +231,8 @@ public final class ItemPanelButton {
         return null;
     }
 
-    /** 配方界面右侧按钮列里最下面那颗按钮；不是配方界面就返回 null */
-    private static GuiRecipeButton recipeColumnBottom() {
+    /** 配方界面右侧按钮列里最下面那颗按钮（就是标签为 + 的合成表覆盖按钮）；不是配方界面就返回 null */
+    private static ColumnHit recipeColumn() {
         try {
             GuiScreen screen = Minecraft.getMinecraft().currentScreen;
             if (!(screen instanceof GuiRecipe)) return null;
@@ -232,7 +253,7 @@ public final class ItemPanelButton {
                     if (button == null) continue;
                     if (best == null || button.yPosition > best.yPosition) best = button;
                 }
-                if (best != null) return best;
+                if (best != null) return new ColumnHit((RecipeWidget) widget, best);
             }
         } catch (Throwable ignored) {
             // 版本差异就算了
