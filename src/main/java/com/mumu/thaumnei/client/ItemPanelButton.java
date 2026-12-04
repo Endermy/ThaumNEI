@@ -38,7 +38,7 @@ import thaumcraft.common.config.ConfigItems;
  */
 public final class ItemPanelButton {
 
-    private static final int SIZE = 16;
+    private static final int SIZE = 12;
 
     private static final class ColumnHit {
 
@@ -57,6 +57,7 @@ public final class ItemPanelButton {
     private static int buttonY;
     private static boolean drawn;
     private static boolean logged;
+    private static boolean announced;
 
     private ItemPanelButton() {}
 
@@ -101,6 +102,13 @@ public final class ItemPanelButton {
         buttonX = clamp(absX + (column.button.width - SIZE) / 2, 2, gui.width - SIZE - 2);
         buttonY = clamp(absY + column.button.height + 2, 2, gui.height - SIZE - 2);
 
+        // 安全网：算出来的位置跑到屏幕左半边（说明坐标空间又猜错了），就退回右下角，
+        // 至少保证按钮可见、能用，而不是飞到一个莫名其妙的地方
+        if (buttonX < gui.width / 2) {
+            buttonX = clamp(gui.width - SIZE - 8, 2, gui.width - SIZE - 2);
+            buttonY = clamp(gui.height - SIZE - 8, 2, gui.height - SIZE - 2);
+        }
+
         ItemStack output = recipeResult(column.button);
         if (output != null) {
             target = output;
@@ -110,6 +118,11 @@ public final class ItemPanelButton {
             link = null;
         }
         drawn = true;
+
+        if (!announced) {
+            announced = true;
+            chat(EnumChatFormatting.GRAY + "[ThaumNEI] v" + ThaumNEI.VERSION + " 已生效（配方界面按钮）");
+        }
 
         if (!logged) {
             logged = true;
@@ -155,7 +168,12 @@ public final class ItemPanelButton {
                 GL11.glEnable(GL11.GL_DEPTH_TEST);
                 RenderHelper.enableGUIStandardItemLighting();
                 if (!known) GL11.glColor4f(0.35F, 0.35F, 0.35F, 1.0F);
-                GuiContainerManager.drawItem(buttonX, buttonY, icon, true, "");
+                GL11.glPushMatrix();
+                GL11.glTranslatef(buttonX, buttonY, 0.0F);
+                float scale = (float) SIZE / 16.0F;
+                GL11.glScalef(scale, scale, 1.0F);
+                GuiContainerManager.drawItem(0, 0, icon, true, "");
+                GL11.glPopMatrix();
                 RenderHelper.disableStandardItemLighting();
                 GL11.glDisable(GL11.GL_LIGHTING);
                 GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
